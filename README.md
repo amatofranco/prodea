@@ -1,183 +1,66 @@
 # Prodea
 
-App mobile-first de prode futbolero entre amigos para el Mundial 2026, con motes virales (El Crack, El Mufa, etc.) y cards compartibles estilo figurita.
+**English** | [Español](README.es.md)
+
+A mobile-first PWA for running a *prode*, a football prediction game played among friends, for the 2026 World Cup.
+Players guess the score of every match, climb a live leaderboard, and get a teasing nickname each matchday on a shareable, sticker-style card.
+
+**Live demo: [prodea.app](https://prodea.app)**
+
+![Four player cards: The MVP, The Sniper, The Jinx and The Sleeper](docs/cards-en.png)
+
+<p align="center">
+  <img src="frontend/public/screens/prediccion.png" alt="Score prediction screen" height="420">
+  &nbsp;&nbsp;
+  <img src="frontend/public/screens/tabla.png" alt="Tournament leaderboard" height="420">
+</p>
+
+<p align="center"><em>The app is available in English and Spanish. Sample data shown.</em></p>
 
 ## Stack
 
-- **Backend:** .NET 9 — ASP.NET Core Web API + SignalR
-- **Base de datos:** PostgreSQL (EF Core + Npgsql)
-- **Frontend:** React + Tailwind CSS (PWA)
-- **Hosting:** Render (backend + DB) / Vercel (frontend)
-- **Dominio:** `prodea.app` registrado en [Porkbun](https://porkbun.com/)
+| Layer | Technology |
+|-------|------------|
+| Backend | .NET 9, ASP.NET Core Web API, SignalR, EF Core |
+| Database | PostgreSQL |
+| Frontend | React 19, Vite, Tailwind CSS 4, Zustand, Framer Motion, i18next |
+| PWA | Custom Workbox service worker, Web Push (VAPID) |
+| Auth | JWT, BCrypt, Google sign-in |
+| Hosting | Render (API and database, Docker), Vercel (frontend) |
 
----
+## Architecture decisions
 
-## Flujo de trabajo con Git
+- **Two score sources.** A background service reads live scores from ESPN and falls back to football-data.org for any match ESPN doesn't return. It polls every minute around kickoff and during play, and every 10 minutes otherwise.
+- **Real-time updates over SignalR.** Score changes are pushed to connected clients. Because SignalR groups are tied to a connection, the client rejoins its tournaments after every reconnect.
+- **One prediction per match, shared by all tournaments.** A unique `(UserId, MatchId)` index means players predict once, however many groups they belong to.
+- **The server enforces the deadline.** The API rejects predictions from 15 minutes before kickoff, regardless of what the client shows.
+- **One path for finished matches.** [`MatchFinalizationService`](backend/src/Prodea.Api/Services/MatchFinalizationService.cs) handles scoring, nicknames, knockout bracket updates and card notifications in one place.
+- **Cards are drawn in the browser.** [`figurineCardGenerator.js`](frontend/src/utils/figurineCardGenerator.js) renders each PNG with the Canvas API, so the server does no image processing.
+- **The database sets itself up.** On startup the API applies pending migrations and loads the fixture, using a bundled copy if football-data.org is unavailable.
 
-### Branches
+## Run it locally
 
-| Branch | Propósito |
-|--------|-----------|
-| `main` | Producción — código deployado en Render/Vercel. **Nunca commitear directo.** |
-| `dev` | Desarrollo/staging — branch base para todo el trabajo nuevo. |
+You need the .NET 9 SDK, Node.js 20+ and PostgreSQL.
 
-> **DB de dev/testing:** el ambiente de `dev` corre en un servicio de staging separado en Render (se redeploya automáticamente con cada push a `dev`) y apunta a una base PostgreSQL en [Neon](https://neon.tech/), distinta de la DB de producción. Al redeployar, las migraciones automáticas de `Program.cs` (bloque `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`) se aplican solas contra Neon — no debería hacer falta correr scripts a mano.
-
-### Cómo trabajar
-
-```bash
-# Siempre partir de dev actualizado
-git checkout dev
-git pull origin dev
-
-# Crear un branch para la feature
-git checkout -b feat/nombre-de-la-feature
-
-# ... trabajar, commitear ...
-
-# Pushear y abrir PR hacia dev
-git push -u origin feat/nombre-de-la-feature
-gh pr create --base dev --title "feat: descripción"
-```
-
-### Pasar dev a producción (main)
-
-```bash
-# Desde GitHub: abrir un PR de dev → main
-gh pr create --base main --head dev --title "release: vX.X"
-# Revisar, aprobar y mergear
-```
-
-Render y Vercel deployán automáticamente cuando se mergea a `main`.
-
----
-
-## Setup local
-
-### Requisitos
-
-- .NET 9 SDK
-- PostgreSQL 14+
-- Node.js 20+
-
-### Backend
+**1. API.** Set your PostgreSQL connection in `backend/src/Prodea.Api/appsettings.Development.json`, then:
 
 ```bash
 cd backend/src/Prodea.Api
+dotnet run --urls http://localhost:5000
 ```
 
-Ajustar `appsettings.Development.json`:
-- `ConnectionStrings:DefaultConnection` — PostgreSQL local
-- `Jwt:Secret` — mínimo 32 caracteres
-- `FootballData:ApiKey` — clave de [football-data.org](https://www.football-data.org/)
+The first run creates the schema and loads all 104 matches. No API keys are needed to start. Google sign-in, email and push notifications need their own credentials.
 
-```bash
-dotnet ef database update
-dotnet run
-```
-
-Cargar el fixture (una vez):
-```bash
-curl -X POST http://localhost:5000/api/admin/seed-fixture
-```
-
-### Frontend
+**2. Frontend.** In a second terminal:
 
 ```bash
 cd frontend
 npm install
-npm run dev   # → http://localhost:5173
+npm run dev
 ```
 
-### Deploy en Render
+Open http://localhost:5173. Vite proxies API and SignalR traffic to port 5000.
 
-El archivo `render.yaml` en la raíz define todo: el servicio web (Docker) y la base de datos PostgreSQL.
+## Tests
 
-1. En **render.com** → **New** → **Blueprint** → conectar repo `amatofranco/prodea`
-2. Render lee el `render.yaml` y crea los servicios automáticamente
-3. Las variables marcadas con `sync: false` hay que setearlas manualmente en el dashboard
-
-### Variables de entorno (Render — producción)
-
-| Variable | Descripción |
-|----------|-------------|
-| `DATABASE_URL` | Inyectada automáticamente desde la DB de Render |
-| `Jwt__Secret` | Generado automáticamente por Render (`generateValue: true`) |
-| `Jwt__Issuer` | `Prodea` (en `render.yaml`) |
-| `Jwt__Audience` | `ProdeaApp` (en `render.yaml`) |
-| `FootballData__ApiKey` | Setear manualmente — API key de football-data.org |
-| `Google__ClientId` | Setear manualmente — Client ID de Google OAuth |
-| `Resend__ApiKey` | Setear manualmente — API key de Resend |
-| `Resend__From` | `Prodea <noreply@prodea.app>` (en `render.yaml`) |
-| `Frontend__Url` | Setear manualmente — URL del frontend en Vercel |
-| `Cors__AllowedOrigins__0` | Setear manualmente — URL del frontend en Vercel |
-| `ASPNETCORE_ENVIRONMENT` | `Production` (en `render.yaml`) |
-
-### Variables de entorno (Vercel — producción)
-
-| Variable | Descripción |
-|----------|-------------|
-| `VITE_API_URL` | URL del backend en Render (sin slash final) |
-| `VITE_GOOGLE_CLIENT_ID` | Client ID de Google OAuth (igual que `Google__ClientId`) |
-
----
-
-## Estructura del proyecto
-
-```
-prodea/
-├── backend/
-│   └── src/Prodea.Api/
-│       ├── Controllers/   — Auth, Tournaments, Matches, Profile, Admin
-│       ├── Data/          — DbContext, Migrations, WorldCup2026Seed
-│       ├── DTOs/          — Request/Response records
-│       ├── Hubs/          — SignalR TournamentHub
-│       ├── Models/        — Entidades EF Core
-│       └── Services/      — JwtService, ScoringService, BadgeService, FootballDataService
-├── frontend/
-│   └── src/
-│       ├── components/    — Layout, GoalPicker, FigurineCard, BadgePill
-│       ├── pages/         — Login, Register, Home, Tournament, Prediction, Profile
-│       ├── services/      — api.js, signalr.js
-│       └── store/         — authStore, tournamentStore (Zustand)
-├── Dockerfile             — Build del backend (usado por Render)
-└── render.yaml            — Configuración de deploy en Render (Blueprint)
-```
-
----
-
-## API Endpoints
-
-| Método | Ruta | Descripción |
-|--------|------|-------------|
-| POST | `/api/auth/register` | Registro de usuario |
-| POST | `/api/auth/login` | Login, devuelve JWT |
-| GET | `/api/tournaments` | Torneos del usuario autenticado |
-| POST | `/api/tournaments` | Crear torneo |
-| POST | `/api/tournaments/join` | Unirse por código o link |
-| GET | `/api/tournaments/{id}` | Detalle del torneo |
-| GET | `/api/tournaments/{id}/leaderboard` | Tabla de posiciones |
-| GET | `/api/tournaments/{id}/matches` | Fixture con predicciones del usuario |
-| POST | `/api/tournaments/{id}/matches/{matchId}/predictions` | Cargar/actualizar predicción |
-| POST | `/api/tournaments/{id}/matches/{matchId}/result` | Cargar resultado (admin) |
-| GET | `/api/tournaments/{id}/profile/{userId}` | Perfil y motes del jugador |
-| GET | `/health` | Health check |
-
-## WebSocket (SignalR)
-
-```js
-// Conectar a /hubs/tournament?access_token=<JWT>
-connection.invoke("JoinTournament", tournamentId)
-// Recibe: "MatchUpdated" { matchId, homeScore, awayScore, status }
-```
-
-## Lógica de motes
-
-| Prioridad | Mote | Condición |
-|-----------|------|-----------|
-| 1 | 🏆 El Crack | Mayor puntaje de la fecha |
-| 2 | 💀 El Mufa | Menor puntaje de la fecha |
-| 3 | 🔮 El Adivino | 3+ resultados exactos |
-| 4 | 🎯 El Francotirador | 1+ resultado exacto |
-| 5 | 🤡 El Payaso | Ningún ganador acertado |
-| 6 | 😴 El Dormido | Sin predicciones cargadas |
+There is no automated test suite yet. The frontend has a lint script: `npm run lint`.
